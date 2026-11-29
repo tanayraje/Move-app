@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "wouter";
-import { ChevronLeft, Pencil, Check, LogOut, Mail, Sun, Moon, Monitor, Bell } from "lucide-react";
+import { ChevronLeft, Pencil, Check, LogOut, Mail, Sun, Moon, Monitor, Bell, UserPlus, Share } from "lucide-react";
 import { useSupabaseAuth } from "@/contexts/AuthContext";
 import { useProfile, useUpdateProfile } from "@/hooks/use-profile";
 import { useTrips } from "@/hooks/use-store";
@@ -165,6 +165,9 @@ export default function Profile() {
       {/* Notifications */}
       <NotificationsCard />
 
+      {/* Invite to Move */}
+      <InviteCard inviterName={name || username} />
+
       <button
         onClick={signOut}
         className="mt-4 flex h-14 w-full items-center justify-center gap-2 rounded-[22px] bg-card text-[15px] font-semibold text-red-500 shadow-[0_8px_30px_rgba(15,23,42,0.06)] dark:shadow-none dark:ring-1 dark:ring-border"
@@ -201,6 +204,60 @@ export default function Profile() {
         </div>
         <Button size="lg" className="mt-6 w-full" onClick={() => setShowPicker(false)}>Done</Button>
       </BottomSheet>
+    </div>
+  );
+}
+
+/** Invites someone to the app itself (not to a trip). Native share sheet, clipboard as fallback. */
+function InviteCard({ inviterName }: { inviterName?: string }) {
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+
+  const appUrl = `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/`;
+  const inviteText = `${inviterName ? `${inviterName} invited you to Move.` : "You're invited to Move."}
+Plan trips, itineraries, costs and documents together, all in one place.
+
+Join here:`;
+
+  const share = async () => {
+    setError("");
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "Join me on Move", text: inviteText, url: appUrl });
+        return;
+      } catch (err: any) {
+        if (err?.name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${inviteText}\n${appUrl}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setError("Could not copy the invite. Try again.");
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-[28px] bg-card p-6 shadow-[0_8px_30px_rgba(15,23,42,0.06)] dark:shadow-none dark:ring-1 dark:ring-border">
+      <p className="mb-1 flex items-center gap-2 font-display text-[17px] font-bold tracking-[-0.01em]">
+        <UserPlus className="h-4 w-4" /> Invite to Move
+      </p>
+      <p className="mb-4 text-sm text-muted-foreground">
+        Send a friend a link to join Move. This invites them to the app, not to a trip.
+      </p>
+      <Button size="lg" className="w-full gap-2" onClick={share}>
+        {copied ? (
+          <>
+            <Check className="h-4 w-4" /> Invite link copied
+          </>
+        ) : (
+          <>
+            <Share className="h-4 w-4" /> Share invite
+          </>
+        )}
+      </Button>
+      {error && <p className="mt-3 text-sm font-medium text-red-500">{error}</p>}
     </div>
   );
 }
