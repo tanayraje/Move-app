@@ -284,12 +284,7 @@ Let's Plan it Better!
 
 Trip: ${trip.name}
 
-Code: ${trip.inviteCode}
-
-Open Move:
-${window.location.origin}
-
-Or join directly:
+Join the trip here:
 ${window.location.origin}/join/${trip.inviteCode}`;
 
       if (navigator.share) {
