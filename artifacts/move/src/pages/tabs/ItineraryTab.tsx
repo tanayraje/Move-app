@@ -17,7 +17,7 @@ import {
   Plane, Train, Bus, Car, Building2, UtensilsCrossed,
   Bike, FileText, Paperclip, Check, Square, Clock, Upload,
   ArrowLeftRight, Pencil, X, ChevronDown, ChevronRight,
-  Coffee, Wine, Sun, Sunset, Route, Wallet
+  Coffee, Wine, Sun, Sunset, Route, Wallet, Moon, PlaneLanding
 } from "lucide-react";
 
 import {
@@ -245,6 +245,33 @@ function sortItems(items: ItineraryItem[]): ItineraryItem[] {
   });
 }
 
+/** A travel leg whose arrival time is earlier than its departure lands the next day. */
+function isOvernight(item: ItineraryItem): boolean {
+  return (
+    item.elementType === 'travel' &&
+    !!item.startTime &&
+    !!item.endTime &&
+    parseTime(item.endTime) < parseTime(item.startTime)
+  );
+}
+
+/** The day after a date key: "2026-12-01" -> "2026-12-02", "Day 3" -> "Day 4". */
+function nextDayKey(date: string): string {
+  const m = date.match(/^Day\s+(\d+)$/i);
+  if (m) return `Day ${Number(m[1]) + 1}`;
+  const d = safeParseDate(date);
+  return d ? format(addDays(d, 1), 'yyyy-MM-dd') : '';
+}
+
+/** Short weekday for a date key ("Tue"), or the day label itself for wishlist trips. */
+function shortDay(date: string): string {
+  if (isDayLabel(date)) return date;
+  const d = safeParseDate(date);
+  return d ? format(d, 'EEE') : date;
+}
+
+type DayEntry = { item: ItineraryItem; arrival: boolean };
+
 function stayNights(checkIn: string, checkOut: string): number {
   const d1 = safeParseDate(checkIn);
   const d2 = safeParseDate(checkOut);
@@ -403,6 +430,21 @@ const handleTouchEnd = (e: React.TouchEvent) => {
     sortedItems.filter(i => i.date === selectedDate && i.elementType !== 'accommodation'),
     [sortedItems, selectedDate]
   );
+
+  // Overnight legs that departed the day before show again here as an arrival card
+  const arrivals = useMemo(() =>
+    sortedItems.filter(i => isOvernight(i) && nextDayKey(i.date) === selectedDate),
+    [sortedItems, selectedDate]
+  );
+
+  const dayEntries = useMemo<DayEntry[]>(() => {
+    const list: DayEntry[] = [
+      ...arrivals.map(item => ({ item, arrival: true })),
+      ...filteredItems.map(item => ({ item, arrival: false })),
+    ];
+    const at = (e: DayEntry) => (e.arrival ? e.item.endTime : e.item.startTime) || '';
+    return list.sort((a, b) => at(a).localeCompare(at(b)));
+  }, [arrivals, filteredItems]);
 
   const activeAccommodations = useMemo(() =>
     allItems.filter(i =>
@@ -671,22 +713,26 @@ const dur = Math.max(
   const nowIndex =
     !isWishlist && selectedDate === todayStr
       ? (() => {
-          const idx = filteredItems.findIndex(i => (i.startTime || "") > nowTime);
-          return idx === -1 ? filteredItems.length : idx;
+          const idx = dayEntries.findIndex(e => ((e.arrival ? e.item.endTime : e.item.startTime) || "") > nowTime);
+          return idx === -1 ? dayEntries.length : idx;
         })()
       : -1;
-  const isDone = (i: ItineraryItem) =>
+  const isDone = (e: DayEntry) =>
     !isWishlist &&
-    (selectedDate < todayStr || (selectedDate === todayStr && (i.endTime || i.startTime || "") <= nowTime));
+    (selectedDate < todayStr ||
+      (selectedDate === todayStr &&
+        (e.arrival || !isOvernight(e.item)) &&
+        (e.item.endTime || e.item.startTime || "") <= nowTime));
   const toMinutes = (t?: string) => {
     if (!t) return null;
     const [h, m] = t.split(":").map(Number);
     return Number.isNaN(h) || Number.isNaN(m) ? null : h * 60 + m;
   };
-  const gapAfter = (a: ItineraryItem, b?: ItineraryItem) => {
+  const gapAfter = (a: DayEntry, b?: DayEntry) => {
     if (!b) return "";
-    const end = toMinutes(a.endTime || a.startTime);
-    const start = toMinutes(b.startTime);
+    if (!a.arrival && isOvernight(a.item)) return "";
+    const end = toMinutes(a.item.endTime || a.item.startTime);
+    const start = toMinutes(b.arrival ? b.item.endTime : b.item.startTime);
     if (end === null || start === null) return "";
     const g = start - end;
     if (g < 20) return "";
@@ -774,7 +820,9 @@ const dur = Math.max(
           <div ref={dayScrollerRef} className="flex min-w-max gap-2 pt-1">
             {days.map(day => {
               const isSelected = selectedDate === day;
-              const hasItems = allItems.some(i => i.date === day && i.elementType !== "accommodation");
+              const hasItems = allItems.some(
+                i => (i.date === day && i.elementType !== "accommodation") || (isOvernight(i) && nextDayKey(i.date) === day)
+              );
               const hasAccom = allItems.some(
                 i => i.elementType === "accommodation" && i.date <= day && (i.endDate ?? i.date) >= day
               );
@@ -877,7 +925,7 @@ const dur = Math.max(
             ))}
 
             {/* Everything else */}
-            {filteredItems.length === 0 && activeAccommodations.length === 0 ? (
+            {dayEntries.length === 0 && activeAccommodations.length === 0 ? (
               <div className="mt-8 text-center text-muted-foreground">
                 <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-muted">
                   <CalendarDays className="h-8 w-8 opacity-40" />
@@ -885,28 +933,30 @@ const dur = Math.max(
                 <p className="font-medium">Nothing planned for this day.</p>
                 <p className="mt-1 text-sm opacity-70">Tap + to add something.</p>
               </div>
-            ) : filteredItems.length === 0 ? null : (
+            ) : dayEntries.length === 0 ? null : (
               <div className="space-y-5">
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
                   <SortableContext items={filteredItems.map(i => i.id)} strategy={verticalListSortingStrategy}>
-                    {filteredItems.map((item, index) => {
-                      const gap = gapAfter(item, filteredItems[index + 1]);
+                    {dayEntries.map((entry, index) => {
+                      const { item, arrival } = entry;
+                      const gap = gapAfter(entry, dayEntries[index + 1]);
                       return (
-                        <React.Fragment key={item.id}>
+                        <React.Fragment key={arrival ? `${item.id}-arrival` : item.id}>
                           {index === nowIndex && <NowMarker time={nowTime} />}
                           <SortableItem
                             item={item}
                             documents={documents}
                             trip={trip}
                             onEdit={() => setEditItem(item)}
-                            isLast={index === filteredItems.length - 1}
-                            done={isDone(item)}
+                            isLast={index === dayEntries.length - 1}
+                            done={isDone(entry)}
+                            arrival={arrival}
                           />
                           {gap && <GapLabel text={gap} />}
                         </React.Fragment>
                       );
                     })}
-                    {nowIndex === filteredItems.length && <NowMarker time={nowTime} />}
+                    {nowIndex === dayEntries.length && <NowMarker time={nowTime} />}
                   </SortableContext>
                 </DndContext>
               </div>
@@ -1483,6 +1533,7 @@ function SortableItem({
   onEdit,
   isLast,
   done = false,
+  arrival = false,
 }: {
   item: ItineraryItem;
   documents: TripDocument[];
@@ -1490,6 +1541,8 @@ function SortableItem({
   onEdit: () => void;
   isLast: boolean;
   done?: boolean;
+  /** Next-day half of an overnight leg: shown at the landing time */
+  arrival?: boolean;
 }) {
 
   const { mutate: deleteItem } = useDeleteItineraryItem();
@@ -1579,6 +1632,8 @@ function SortableItem({
   const isMeal = item.elementType === "meal";
   const accentBg = isTravel ? "bg-blue-500" : isMeal ? "bg-amber-500" : "bg-teal-500";
   const leg = isTravel ? legStatus(item) : null;
+  const overnight = isOvernight(item);
+  const railTime = arrival ? item.endTime : item.startTime;
   // Ticket notches at the perforation (68% across). When expanded, only the top notch is cut.
   const notchTop = "radial-gradient(circle 9px at 68% 0, #0000 97%, #000) top / 100% 51% no-repeat";
   const notchBottom = "radial-gradient(circle 9px at 68% 100%, #0000 97%, #000) bottom / 100% 51% no-repeat";
@@ -1600,9 +1655,9 @@ function SortableItem({
     <div className="flex">
       {/* Time */}
       <div className="w-11 shrink-0 pt-3.5 text-right">
-        <p className="text-[13px] font-bold leading-none tabular-nums">{formatTime12(item.startTime).split(" ")[0]}</p>
-        <p className="mt-0.5 text-[10px] font-semibold leading-none text-muted-foreground">{formatTime12(item.startTime).split(" ")[1]}</p>
-        {duration && <p className="mt-1 text-[10.5px] text-muted-foreground">{duration}</p>}
+        <p className="text-[13px] font-bold leading-none tabular-nums">{formatTime12(railTime).split(" ")[0]}</p>
+        <p className="mt-0.5 text-[10px] font-semibold leading-none text-muted-foreground">{formatTime12(railTime).split(" ")[1]}</p>
+        {duration && !arrival && <p className="mt-1 text-[10.5px] text-muted-foreground">{duration}</p>}
       </div>
 
       {/* Rail: line turns blue once the item is done */}
@@ -1610,7 +1665,14 @@ function SortableItem({
         {!isLast && (
           <span className={cn("absolute -bottom-5 left-[13px] top-0 w-0.5", done ? "bg-primary dark:bg-primary/60" : "bg-border")} />
         )}
-        <span className={cn("absolute left-2 top-[18px] h-3 w-3 rounded-full ring-4 ring-background", dotColor)} />
+        {arrival ? (
+          <>
+            <span className="absolute left-[13px] top-0 h-[18px] border-l-2 border-dashed border-blue-300" />
+            <span className="absolute left-2 top-[18px] h-3 w-3 rounded-full border-[2.5px] border-blue-500 bg-background ring-4 ring-background" />
+          </>
+        ) : (
+          <span className={cn("absolute left-2 top-[18px] h-3 w-3 rounded-full ring-4 ring-background", dotColor)} />
+        )}
       </div>
 
       {/* Card: boarding pass (travel), receipt (meal), entry pass (activity) */}
@@ -1647,11 +1709,13 @@ function SortableItem({
                   <div className="grid grid-cols-[68%_32%]">
                     <div className="min-w-0 px-4 py-4">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-700">
-                        <Icon className="h-3.5 w-3.5" />
-                        <span className="truncate">{travelLabel(item.travelType)}</span>
+                        {arrival ? <PlaneLanding className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
+                        <span className="truncate">{arrival ? "Arriving" : travelLabel(item.travelType)}</span>
                       </div>
                       <div className="mt-3 flex items-center gap-2">
-                        <PlaceCode place={item.fromLocation} />
+                        <div className={cn("contents", arrival && "[&>*]:opacity-45")}>
+                          <PlaceCode place={item.fromLocation} />
+                        </div>
                         <div className="flex min-w-[20px] flex-1 items-center">
                           <div className="flex-1 border-t-[1.5px] border-dashed border-blue-300" />
                           <Icon className="mx-1.5 h-3.5 w-3.5 shrink-0 text-blue-500" />
@@ -1659,9 +1723,20 @@ function SortableItem({
                         </div>
                         <PlaceCode place={item.toLocation} right />
                       </div>
-                      <p className="mt-3 text-[12.5px] font-medium text-blue-900/70">
-                        {formatTime12(item.startTime, "—")} to {formatTime12(item.endTime, "—")}
-                      </p>
+                      {arrival ? (
+                        <p className="mt-3 text-[12.5px] font-medium text-blue-900/70">
+                          Departed {shortDay(item.date)}, {formatTime12(item.startTime, "—")}
+                        </p>
+                      ) : (
+                        <p className="mt-3 flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-blue-900/70">
+                          {formatTime12(item.startTime, "—")} to {formatTime12(item.endTime, "—")}
+                          {overnight && (
+                            <span className="rounded-md bg-blue-700 px-1.5 py-px text-[10.5px] font-bold leading-tight text-white">
+                              +1
+                            </span>
+                          )}
+                        </p>
+                      )}
                       {forMembers && (
                         <MemberTag members={forMembers} ringClass="ring-blue-50" className="mt-2.5 text-blue-900" />
                       )}
@@ -1672,7 +1747,27 @@ function SortableItem({
                           {leg.label}
                         </span>
                       )}
-                      <span className="font-display text-[18px] font-bold leading-none text-blue-950">{duration || "—"}</span>
+                      {arrival ? (
+                        <span className="flex flex-col items-center gap-1 leading-none">
+                          <span className="text-[11px] font-medium text-blue-800">Lands</span>
+                          <span className="font-display text-[18px] font-bold text-blue-950">
+                            {formatTime12(item.endTime, "—").split(" ")[0]}
+                          </span>
+                          <span className="text-[11px] font-medium text-blue-800">
+                            {formatTime12(item.endTime, "").split(" ")[1]}
+                          </span>
+                        </span>
+                      ) : (
+                        <>
+                          <span className="font-display text-[18px] font-bold leading-none text-blue-950">{duration || "—"}</span>
+                          {overnight && (
+                            <span className="flex items-center gap-1 text-[11px] font-medium text-blue-800">
+                              <Moon className="h-3 w-3" />
+                              Lands {shortDay(nextDayKey(item.date))}
+                            </span>
+                          )}
+                        </>
+                      )}
                       <ChevronDown
                         className={cn(
                           "h-4 w-4 text-blue-900/40 transition-transform duration-300",
