@@ -67,6 +67,7 @@ export interface ItineraryItem {
   cost?: number; // stored in INR
   expenseId?: string; // linked Expense record id
   mealSubType?: 'breakfast' | 'lunch' | 'dinner' | 'drinks';
+  memberIds?: string[]; // who this item is for; empty = everyone
 }
 
 export type DocumentCategory = 'flight' | 'hotel' | 'visa' | 'ticket' | 'activity' | 'other';

@@ -303,6 +303,7 @@ export function useItinerary(tripId: string) {
         cost: item.cost || undefined,
         expenseId: item.expense_id || undefined,
         mealSubType: item.meal_sub_type || undefined,
+        memberIds: item.member_ids || [],
       }));
     },
     enabled: !!tripId,
@@ -338,6 +339,7 @@ export function useSaveItineraryItem() {
           cost: item.cost,
           expense_id: item.expenseId,
           meal_sub_type: item.mealSubType,
+          member_ids: item.memberIds || [],
         });
 
       if (error) throw error;

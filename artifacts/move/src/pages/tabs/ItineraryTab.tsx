@@ -10,6 +10,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchCityImage } from "@/lib/city-image";
 import { PlaceCode } from "@/components/TicketParts";
+import { MemberPicker, MemberTag, useItemMembers } from "@/components/ItemMembers";
 import { format, addDays, differenceInDays } from "date-fns";
 import {
   Plus, GripVertical, MapPin, Trash2, CalendarDays,
@@ -976,6 +977,7 @@ function AccommodationCard({
   const { mutate: saveItem } = useSaveItineraryItem();
 
   const [expanded, setExpanded] = useState(false);
+  const forMembers = useItemMembers(trip.id, item.memberIds);
 
   const documents = useDocuments(item.tripId).data || [];
 
@@ -1076,6 +1078,10 @@ const toggleChecklistItem = (checkId: string) => {
         <h3 className="min-w-0 break-words line-clamp-2 text-[18px] font-semibold leading-[1.35]">
           {item.title}
         </h3>
+
+        {forMembers && (
+          <MemberTag members={forMembers} ringClass="ring-violet-50" className="mt-2 text-violet-800" />
+        )}
 
       </div>
 
@@ -1492,6 +1498,7 @@ function SortableItem({
   const { mutate: deleteDoc } = useDeleteDocument();
 
   const [expanded, setExpanded] = useState(false);
+  const forMembers = useItemMembers(item.tripId, item.memberIds);
 
 
   const attachedDocs = documents.filter((d) =>
@@ -1655,6 +1662,9 @@ function SortableItem({
                       <p className="mt-3 text-[12.5px] font-medium text-blue-900/70">
                         {formatTime12(item.startTime, "—")} to {formatTime12(item.endTime, "—")}
                       </p>
+                      {forMembers && (
+                        <MemberTag members={forMembers} ringClass="ring-blue-50" className="mt-2.5 text-blue-900" />
+                      )}
                     </div>
                     <div className="flex min-w-0 flex-col items-center justify-center gap-2 bg-blue-100/60 dark:bg-blue-100 px-2 py-4 text-center">
                       {leg && (
@@ -1691,12 +1701,23 @@ function SortableItem({
                       )}
                     />
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-dashed border-amber-300/80 pt-2.5 text-[12.5px]">
-                    <span className="text-amber-900/70">
-                      {formatTime12(item.startTime, "—")}
-                      {duration ? ` · ${duration}` : ""}
-                    </span>
-                    {item.cost ? (
+                  <div className="mt-3 flex items-center justify-between gap-3 border-t border-dashed border-amber-300/80 pt-2.5 text-[12.5px]">
+                    {forMembers ? (
+                      <MemberTag members={forMembers} ringClass="ring-amber-50" className="text-amber-900" />
+                    ) : (
+                      <span className="text-amber-900/70">
+                        {formatTime12(item.startTime, "—")}
+                        {duration ? ` · ${duration}` : ""}
+                      </span>
+                    )}
+                    {forMembers ? (
+                      <span className="shrink-0">
+                        <span className="mr-1.5 text-amber-900/60">{formatTime12(item.startTime, "—")}</span>
+                        {item.cost ? (
+                          <b className="font-display text-amber-950">₹{Math.round(item.cost).toLocaleString("en-IN")}</b>
+                        ) : null}
+                      </span>
+                    ) : item.cost ? (
                       <span>
                         <span className="mr-1.5 text-amber-900/60">Total</span>
                         <b className="font-display text-amber-950">₹{Math.round(item.cost).toLocaleString("en-IN")}</b>
@@ -1752,6 +1773,9 @@ function SortableItem({
                             {doneChecklist} of {totalChecklist}
                           </span>
                         </div>
+                      )}
+                      {forMembers && (
+                        <MemberTag members={forMembers} ringClass="ring-teal-50" className="ml-auto shrink-0 text-teal-800" />
                       )}
                     </div>
                   </div>
@@ -2104,6 +2128,7 @@ function AddEditSheet({ isOpen, onClose, trip, defaultDate, documents, allItems,
     existingItem?.cost ? String(Math.round(existingItem.cost)) : ''
   );
   const [costInDest, setCostInDest] = useState(false);
+  const [memberIds, setMemberIds] = useState<string[]>(existingItem?.memberIds || []);
 
   const isEditing = !!existingItem;
 
@@ -2225,6 +2250,7 @@ function AddEditSheet({ isOpen, onClose, trip, defaultDate, documents, allItems,
       checklist: checklist.length > 0 ? checklist : undefined,
       cost: costINR > 0 ? costINR : undefined,
       expenseId,
+      memberIds,
     });
     onClose();
   };
@@ -2505,6 +2531,9 @@ function AddEditSheet({ isOpen, onClose, trip, defaultDate, documents, allItems,
             </p>
           )}
         </div>
+
+        {/* Who's this for (only on trips with 2+ people) */}
+        <MemberPicker tripId={trip.id} value={memberIds} onChange={setMemberIds} />
 
         {/* Notes */}
         <div>
