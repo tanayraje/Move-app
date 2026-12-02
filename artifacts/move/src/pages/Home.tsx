@@ -4,7 +4,7 @@ import { Link, useLocation } from "wouter";
 import { format, differenceInDays, addDays } from "date-fns";
 import {
   Plus, MapPin, Calendar, Plane, Trash2, Search, ChevronDown, X,
-  Archive, Heart, User, Check, MoreVertical, Users, LogOut, Pencil
+  Archive, Heart, User, Check, MoreVertical, Users, LogOut, Pencil, Download
 } from "lucide-react";
 import { useTrips, useCreateTrip, useDeleteTrip, useUpdateTrip } from "@/hooks/use-store";
 import { useItinerary, useSaveItineraryItem } from "@/hooks/use-store";
@@ -23,6 +23,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { getAvatarUrl } from "@/lib/avatar";
+import { ExportTripSheet } from "@/components/ExportTripSheet";
 
 export default function Home() {
   const { data: allTrips = [], isLoading } = useTrips();
@@ -401,6 +402,7 @@ function TripMenu({
   const { mutate: updateTrip } = useUpdateTrip();
   const { mutate: saveItem } = useSaveItineraryItem();
   const [isOpen, setIsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 const [menuPosition, setMenuPosition] = useState({
   top: 0,
   left: 0,
@@ -522,9 +524,22 @@ const handleWishlist = () => {
         {status === 'archived' ? 'Unarchive' : 'Archive'}
       </button>
 
+      {/* Export the Timeline as PDF / Excel */}
+      <button
+        onClick={() => {
+          setIsOpen(false);
+          setExportOpen(true);
+        }}
+        className="w-full text-left px-3 py-1.5 text-sm font-medium hover:bg-muted rounded-xl flex items-center gap-2"
+      >
+        <Download className="w-4 h-4" />
+        Export Trip
+      </button>
+
     </div>
   </div>
 )}
+      <ExportTripSheet trip={trip} isOpen={exportOpen} onClose={() => setExportOpen(false)} />
     </>
   );
 }
