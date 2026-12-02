@@ -29,7 +29,7 @@ import {
   Trip, ItineraryItem, ElementType, TravelType, ItineraryCategory,
   TripDocument, ChecklistItem, ExpenseCategory
 } from "@/lib/types";
-import { generateId, cn, safeFormatDate, safeParseDate, isDayLabel, getTripStatus } from "@/lib/utils";
+import { generateId, cn, safeFormatDate, safeParseDate, isDayLabel, getTripStatus, handlePlaceCaseInput, toPlaceCase } from "@/lib/utils";
 import { Button, Input, Label, Select, TimeInput, BottomSheet, FAB, HeroScrim } from "@/components/ui";
 import { formatTime12 } from "@/lib/time";
 import { AddMenu } from "@/components/AddMenu";
@@ -2259,8 +2259,8 @@ function AddEditSheet({ isOpen, onClose, trip, defaultDate, documents, allItems,
     let endDate: string | undefined;
 
     if (elementType === 'travel') {
-      fromLocation = fd.get('fromLocation') as string;
-      toLocation = fd.get('toLocation') as string;
+      fromLocation = toPlaceCase(((fd.get('fromLocation') as string) || '').trim());
+      toLocation = toPlaceCase(((fd.get('toLocation') as string) || '').trim());
       title = `${travelType.charAt(0).toUpperCase() + travelType.slice(1)}: ${fromLocation} → ${toLocation}`;
       st = fd.get('departureTime') as string;
       et = fd.get('arrivalTime') as string;
@@ -2442,11 +2442,11 @@ function AddEditSheet({ isOpen, onClose, trip, defaultDate, documents, allItems,
             <div className="grid grid-cols-2 gap-3 [&>*]:min-w-0">
               <div>
                 <Label htmlFor="fromLocation">From</Label>
-                <Input id="fromLocation" name="fromLocation" placeholder="Delhi (DEL)" defaultValue={existingItem?.fromLocation} required />
+                <Input id="fromLocation" name="fromLocation" placeholder="Delhi (DEL)" defaultValue={existingItem?.fromLocation} onInput={handlePlaceCaseInput} autoCapitalize="words" required />
               </div>
               <div>
                 <Label htmlFor="toLocation">To</Label>
-                <Input id="toLocation" name="toLocation" placeholder="Paris (CDG)" defaultValue={existingItem?.toLocation} required />
+                <Input id="toLocation" name="toLocation" placeholder="Paris (CDG)" defaultValue={existingItem?.toLocation} onInput={handlePlaceCaseInput} autoCapitalize="words" required />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3 [&>*]:min-w-0">

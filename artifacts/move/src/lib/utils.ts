@@ -1,6 +1,7 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import type { Trip, TripStatus } from "./types";
+import type { FormEvent } from "react";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -81,4 +82,25 @@ export function isDateBeforeToday(
       date.getMonth() === today.getMonth() &&
       date.getDate() < today.getDate())
   );
+}
+/**
+ * Capitalises the first letter of every word as the user types a place name
+ * ("new delhi" -> "New Delhi"). Letters the user typed in capitals are kept
+ * ("BLR", "McLeod Ganj"), and codes in brackets are uppercased ("(del)" -> "(DEL)").
+ */
+export function toPlaceCase(value: string): string {
+  return value
+    .replace(/(^|[\s\-/(.,])(\p{Ll})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase())
+    .replace(/\(([^)]*)\)?/g, m => m.toUpperCase());
+}
+
+/** onInput handler for uncontrolled inputs that applies toPlaceCase and keeps the cursor in place. */
+export function handlePlaceCaseInput(e: FormEvent<HTMLInputElement>) {
+  const el = e.currentTarget;
+  const next = toPlaceCase(el.value);
+  if (next === el.value) return;
+  const start = el.selectionStart;
+  const end = el.selectionEnd;
+  el.value = next;
+  if (start !== null && end !== null) el.setSelectionRange(start, end);
 }
