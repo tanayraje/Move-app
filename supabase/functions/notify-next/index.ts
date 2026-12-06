@@ -1,6 +1,8 @@
 // Sends a push notification before each upcoming timeline item.
 // Called every minute by pg_cron (see the push_notifications migration).
 // Lead times: flights and trains 2 hours before, everything else 15 minutes before.
+// Also tells trip members when someone else changes the itinerary
+// (see itinerary-update-notifications.sql): one push per editing session, after a quiet gap.
 // Deploy:  supabase functions deploy notify-next --no-verify-jwt
 //          (it checks its own x-cron-secret header, or a user JWT for the test ping)
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -9,6 +11,41 @@ import webpush from "npm:web-push@3.6.7";
 const LONG_LEAD_MIN = 120; // flights, trains
 const SHORT_LEAD_MIN = 15; // everything else
 const CATCH_UP_MIN = 10; // still send if a run was missed by up to this long
+const UPDATE_QUIET_MIN = 2; // wait until the editor has stopped for this long, then send one summary
+
+type Change = { id: number; trip_id: string; actor_id: string; item_id: string; action: string; label: string; created_at: string };
+
+// Collapses one person's burst of edits into a short summary line.
+function summarizeChanges(changes: Change[]): string {
+  const byItem = new Map<string, { first: string; last: string; label: string; edited: boolean }>();
+  for (const c of changes) {
+    const prev = byItem.get(c.item_id);
+    byItem.set(c.item_id, {
+      first: prev?.first ?? c.action,
+      last: c.action,
+      label: c.label || prev?.label || "an item",
+      edited: !!prev?.edited || c.action === "changed",
+    });
+  }
+  const added: string[] = [], changed: string[] = [], removed: string[] = [];
+  let moved = false;
+  for (const { first, last, label, edited } of byItem.values()) {
+    if (first === "added" && last === "removed") continue; // added then deleted: nothing to report
+    if (last === "removed") removed.push(label);
+    else if (first === "added") added.push(label);
+    else if (edited) changed.push(label);
+    else moved = true;
+  }
+  const parts = [
+    ...added.map(l => `Added ${l}`),
+    ...changed.map(l => `Changed ${l}`),
+    ...removed.map(l => `Removed ${l}`),
+  ];
+  if (moved) parts.push(parts.length ? "reordered the plan" : "Reordered the plan");
+  if (!parts.length) return "";
+  const shown = parts.slice(0, 2).join(" · ");
+  return parts.length > 2 ? `${shown} · +${parts.length - 2} more` : shown;
+}
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -117,10 +154,8 @@ Deno.serve(async (req) => {
 
   const { data: subs, error: subErr } = await db.from("push_subscriptions").select("*").order("created_at");
   if (subErr) return json({ error: subErr.message }, 500);
-  if (!subs?.length) return json({ sent: 0, reason: "no subscriptions" });
-
   const byUser = new Map<string, any[]>();
-  for (const s of subs) byUser.set(s.user_id, [...(byUser.get(s.user_id) ?? []), s]);
+  for (const s of subs ?? []) byUser.set(s.user_id, [...(byUser.get(s.user_id) ?? []), s]);
 
   const now = Date.now();
   let sent = 0;
@@ -146,7 +181,7 @@ Deno.serve(async (req) => {
 
   if (body?.test && body?.user_id) {
     for (const s of byUser.get(body.user_id) ?? []) {
-      await push(s, { title: "Notifications are on", body: "Move will remind you before each item on your timeline.", url: "/" });
+      await push(s, { title: "Notifications are on", body: "Move will remind you before each item and tell you when someone changes the plan.", url: "/" });
     }
     return json({ sent, removed });
   }
@@ -197,8 +232,63 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Keep the sent log small.
+  // --- Itinerary updates: tell the rest of the trip who changed what ---
+  const { data: pending } = await db
+    .from("itinerary_changes")
+    .select("id, trip_id, actor_id, item_id, action, label, created_at")
+    .is("notified_at", null)
+    .order("id")
+    .limit(2000);
+
+  const sessions = new Map<string, Change[]>();
+  for (const c of (pending ?? []) as Change[]) {
+    const key = `${c.trip_id}|${c.actor_id}`;
+    sessions.set(key, [...(sessions.get(key) ?? []), c]);
+  }
+
+  for (const changes of sessions.values()) {
+    const last = Math.max(...changes.map(c => new Date(c.created_at).getTime()));
+    if (now - last < UPDATE_QUIET_MIN * 60000) continue; // still editing
+
+    // Claim first so overlapping runs never double-send.
+    const { data: claimed } = await db
+      .from("itinerary_changes")
+      .update({ notified_at: new Date().toISOString() })
+      .in("id", changes.map(c => c.id))
+      .is("notified_at", null)
+      .select("id");
+    if (!claimed?.length) continue;
+
+    const { trip_id: tripId, actor_id: actorId } = changes[0];
+    const [{ data: trip }, { data: members }, { data: actor }] = await Promise.all([
+      db.from("trips").select("id, name, owner_id").eq("id", tripId).maybeSingle(),
+      db.from("trip_members").select("user_id").eq("trip_id", tripId).eq("status", "active"),
+      db.from("profiles").select("name, username").eq("id", actorId).maybeSingle(),
+    ]);
+    if (!trip) continue; // trip was deleted
+
+    const summary = summarizeChanges(changes);
+    if (!summary) continue;
+
+    const who = (actor?.name || "").trim().split(/\s+/)[0] || actor?.username || "Someone";
+    const recipients = new Set<string>([trip.owner_id, ...(members ?? []).map(m => m.user_id)].filter(Boolean));
+    recipients.delete(actorId);
+
+    for (const userId of recipients) {
+      for (const s of byUser.get(userId) ?? []) {
+        await push(s, {
+          title: `${who} updated ${trip.name || "your trip"}`,
+          body: summary,
+          url: `/trip/${tripId}/itinerary`,
+          tag: `trip-update-${tripId}`,
+        });
+      }
+    }
+  }
+
+  // Keep the logs small.
   await db.from("push_sent").delete().lt("sent_at", new Date(now - 7 * 86400000).toISOString());
+  await db.from("itinerary_changes").delete().lt("created_at", new Date(now - 7 * 86400000).toISOString());
 
   return json({ sent, removed });
 });
