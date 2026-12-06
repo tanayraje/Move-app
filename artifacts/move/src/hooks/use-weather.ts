@@ -3,6 +3,7 @@ import { addDays, differenceInCalendarDays, format } from "date-fns";
 import { Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudLightning, Snowflake } from "lucide-react";
 import { Trip } from "@/lib/types";
 import { safeParseDate } from "@/lib/utils";
+import { INDIAN_STATES } from "@/lib/india-states";
 
 // Weather for a trip, from Open-Meteo (free, no API key, no signup).
 // Dates within FORECAST_WINDOW days use the real forecast. Later dates use "typical" weather:
@@ -107,22 +108,74 @@ type Place = { lat: number; lon: number };
 type Climate = Record<string, { high: number; low: number; kind: WeatherKind }>; // keyed by "MM-dd"
 type Forecast = Record<string, { high: number; low: number; kind: WeatherKind; rainFrom?: string }>; // keyed by "yyyy-MM-dd"
 
-// City name to coordinates. The hint (trip state or country) picks the right Mumbai.
-async function geocode(city: string, hint: string): Promise<Place | null> {
-  const key = `move-geo:${city.toLowerCase()}|${hint.toLowerCase()}`;
+// Old or everyday names the geocoder doesn't know as the city itself.
+// e.g. "Pondicherry" alone returns a mountain in New Hampshire, not the city.
+const CITY_ALIASES: Record<string, string> = {
+  pondicherry: "Puducherry",
+  pondy: "Puducherry",
+  bombay: "Mumbai",
+  madras: "Chennai",
+  calcutta: "Kolkata",
+  gurgaon: "Gurugram",
+  trivandrum: "Thiruvananthapuram",
+  cochin: "Kochi",
+  baroda: "Vadodara",
+  benares: "Varanasi",
+  banaras: "Varanasi",
+  mysore: "Mysuru",
+  ooty: "Udhagamandalam",
+};
+
+type GeoResult = {
+  name?: string;
+  latitude: number;
+  longitude: number;
+  admin1?: string;
+  admin2?: string;
+  country?: string;
+  feature_code?: string;
+  population?: number;
+};
+
+async function searchPlaces(name: string, countryCode?: string): Promise<GeoResult[]> {
+  const res = await fetch(
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=en&format=json` +
+      (countryCode ? `&countryCode=${countryCode}` : "")
+  );
+  if (!res.ok) return [];
+  return (await res.json()).results ?? [];
+}
+
+// City name to coordinates. The trip's state and destination pick the right Mumbai.
+async function geocode(city: string, state: string, destination: string): Promise<Place | null> {
+  // v2: v1 could cache a wrong match (Pondicherry -> New Hampshire), so old entries are ignored
+  const key = `move-geo2:${city.toLowerCase()}|${state.toLowerCase()}|${destination.toLowerCase()}`;
   const cached = readStore<Place>(key);
   if (cached) return cached;
 
-  const res = await fetch(
-    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=10&language=en&format=json`
-  );
-  if (!res.ok) return null;
-  const results: any[] = (await res.json()).results ?? [];
+  const name = CITY_ALIASES[city.toLowerCase()] ?? city;
+  const st = state.toLowerCase();
+  const dest = destination.toLowerCase();
+  const inIndia = (INDIAN_STATES as readonly string[]).some(s => s.toLowerCase() === st) || dest === "india";
+
+  // Indian trips search India only, so a same-named place abroad can't win
+  let results = await searchPlaces(name, inIndia ? "IN" : undefined);
+  if (!results.length && inIndia) results = await searchPlaces(name);
   if (!results.length) return null;
 
-  const h = hint.toLowerCase();
-  const best =
-    (h && results.find(r => [r.admin1, r.country].some((v?: string) => v?.toLowerCase() === h))) || results[0];
+  // Score each match: right state/country first, then real towns over airports or
+  // mountains, then exact name, then size
+  const score = (r: GeoResult) => {
+    let s = 0;
+    const admins = [r.admin1, r.admin2].map(v => v?.toLowerCase());
+    if (st && admins.includes(st)) s += 100;
+    if (dest && (r.country?.toLowerCase() === dest || admins.includes(dest))) s += 60;
+    if (r.feature_code?.startsWith("PPL")) s += 40;
+    if (r.name?.toLowerCase() === name.toLowerCase()) s += 20;
+    s += Math.min(10, Math.log10((r.population ?? 0) + 1));
+    return s;
+  };
+  const best = results.reduce((a, b) => (score(b) > score(a) ? b : a));
   const place = { lat: best.latitude, lon: best.longitude };
   writeStore(key, place);
   return place;
@@ -208,8 +261,8 @@ async function forecast(p: Place): Promise<Forecast | null> {
   return out;
 }
 
-async function loadCity(city: string, hint: string, needForecast: boolean, needClimate: boolean) {
-  const place = await geocode(city, hint);
+async function loadCity(city: string, state: string, destination: string, needForecast: boolean, needClimate: boolean) {
+  const place = await geocode(city, state, destination);
   if (!place) return null;
   const [f, c] = await Promise.all([
     needForecast ? forecast(place).catch(() => null) : Promise.resolve(null),
@@ -227,7 +280,8 @@ async function loadCity(city: string, hint: string, needForecast: boolean, needC
  */
 export function useTripWeather(trip: Trip) {
   const now = new Date();
-  const hint = trip.state || trip.destination || "";
+  const state = (trip.state ?? "").trim();
+  const destination = (trip.destination ?? "").trim();
   const isWishlist = trip.status === "wishlist";
   const start = safeParseDate(trip.startDate);
   const end = safeParseDate(trip.endDate);
@@ -251,8 +305,8 @@ export function useTripWeather(trip: Trip) {
       const needForecast = days.some(d => d.city === city && d.forecast);
       const needClimate = days.some(d => d.city === city && !d.forecast);
       return {
-        queryKey: ["weather", city.toLowerCase(), hint.toLowerCase(), needForecast, needClimate],
-        queryFn: () => loadCity(city, hint, needForecast, needClimate),
+        queryKey: ["weather", city.toLowerCase(), state.toLowerCase(), destination.toLowerCase(), needForecast, needClimate],
+        queryFn: () => loadCity(city, state, destination, needForecast, needClimate),
         staleTime: FORECAST_TTL,
         retry: 1,
       };
