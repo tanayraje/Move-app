@@ -3,6 +3,7 @@
 // Lead times: flights and trains 2 hours before, everything else 15 minutes before.
 // Also tells trip members when someone else changes the itinerary
 // (see itinerary-update-notifications.sql): one push per editing session, after a quiet gap.
+// Copy is just "<Name> updated the itinerary" with the trip name, no item details.
 // Deploy:  supabase functions deploy notify-next --no-verify-jwt
 //          (it checks its own x-cron-secret header, or a user JWT for the test ping)
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -267,8 +268,8 @@ Deno.serve(async (req) => {
     ]);
     if (!trip) continue; // trip was deleted
 
-    const summary = summarizeChanges(changes);
-    if (!summary) continue;
+    // Skip if nothing is left to report (e.g. an item added and then deleted again).
+    if (!summarizeChanges(changes)) continue;
 
     const who = (actor?.name || "").trim().split(/\s+/)[0] || actor?.username || "Someone";
     const recipients = new Set<string>([trip.owner_id, ...(members ?? []).map(m => m.user_id)].filter(Boolean));
@@ -277,8 +278,8 @@ Deno.serve(async (req) => {
     for (const userId of recipients) {
       for (const s of byUser.get(userId) ?? []) {
         await push(s, {
-          title: `${who} updated ${trip.name || "your trip"}`,
-          body: summary,
+          title: `${who} updated the itinerary`,
+          body: trip.name || "",
           url: `/trip/${tripId}/itinerary`,
           tag: `trip-update-${tripId}`,
         });

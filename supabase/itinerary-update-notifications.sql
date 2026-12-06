@@ -2,7 +2,7 @@
 -- Every add / edit / move / delete on itinerary_items is logged with the person who made it.
 -- The notify-next function (already run every minute by pg_cron) waits until that person has
 -- stopped editing for 2 minutes, then sends one push to the other trip members:
---   "Tanay updated Goa"  /  "Added Flight to Goa · Changed Dinner at Thalassa · +2 more"
+--   "Tanay updated the itinerary"  /  "Goa Trip"
 -- Ticking checklist items does not count as an update.
 
 create table if not exists public.itinerary_changes (
