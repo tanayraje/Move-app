@@ -272,7 +272,7 @@ function CountdownCard({ days, start, totalDays, cities, place, first }: { days:
               <span key={i} className="absolute top-0 h-2.5 w-2.5 rounded-full border-2 border-blue-500" style={{ left: at(st.pct) }} />
             ))}
           </div>
-          <RouteLabels stops={stops} minHeight={20} className="mt-2" />
+          <RouteLabels stops={stops} className="mt-2 h-5" />
         </div>
       ) : (
         <div className="flex flex-col gap-2">
@@ -444,71 +444,81 @@ function buildRoute(cities: Record<string, string> | undefined, start: Date, end
 }
 
 const LABEL_GAP = 10;
-const LABEL_ROW = 18;
+const LABEL_MIN = 20;
 
-// Places city names under their dots without overlap. The first and last names sit at the edges.
-// A name in between slides sideways while its dot is still above it, otherwise it drops a row.
-function placeLabels(pcts: number[], widths: number[], total: number): { left: number; row: number }[] {
+// Fits city names on one line. Neighbours share the space between their dots: a name slides
+// sideways first, and is cut with an ellipsis only when there is no room left to slide.
+// Tries every split point (in px) between each pair of dots and keeps the one that cuts least.
+function placeLabels(pcts: number[], widths: number[], total: number): { left: number; width: number }[] {
   const last = pcts.length - 1;
-  const out: { left: number; row: number }[] = [];
-  const rows: { from: number; to: number }[][] = [];
-  const order = [0, last, ...pcts.map((_, i) => i).slice(1, last)];
-  for (const i of order) {
-    const w = widths[i];
-    const max = Math.max(total - w, 0);
-    const clamp = (x: number) => Math.min(Math.max(x, 0), max);
-    const dot = 5 + (pcts[i] / 100) * (total - 10);
-    const ideal = i === 0 ? 0 : i === last ? max : clamp(dot - w / 2);
-    for (let row = 0; ; row++) {
-      const taken = (rows[row] ??= []);
-      const edges = i === 0 || i === last ? [] : taken.flatMap(t => [t.to + LABEL_GAP, t.from - LABEL_GAP - w]);
-      const left = [ideal, ...edges]
-        .filter(x => x >= 0 && x <= max)
-        .filter(x => x === ideal || (dot - 5 >= x && dot + 5 <= x + w))
-        .filter(x => taken.every(t => x >= t.to + LABEL_GAP || x + w <= t.from - LABEL_GAP))
-        .sort((a, b) => Math.abs(a - ideal) - Math.abs(b - ideal))[0];
-      if (left === undefined) continue;
-      taken.push({ from: left, to: left + w });
-      out[i] = { left, row };
-      break;
-    }
+  const dots = pcts.map(p => 5 + (p / 100) * (total - 10));
+  const fit = (i: number, from: number, to: number) => {
+    const L = i === 0 ? 0 : from + LABEL_GAP / 2;
+    const R = i === last ? total : to - LABEL_GAP / 2;
+    const width = Math.max(Math.min(widths[i], R - L), 0);
+    const ideal = i === 0 ? 0 : i === last ? total - width : dots[i] - width / 2;
+    const left = Math.max(Math.min(ideal, R - width), L);
+    // Losing a name completely is far worse than cutting its neighbours shorter.
+    const lost = width < Math.min(widths[i], LABEL_MIN) ? 1e6 : 0;
+    return { left, width, cost: lost + (widths[i] - width) ** 2 + Math.abs(left - ideal) * 0.01 };
+  };
+
+  type Path = { split: number; cost: number; spots: { left: number; width: number }[] };
+  let paths: Path[] = [{ split: 0, cost: 0, spots: [] }];
+  for (let i = 0; i <= last; i++) {
+    const splits: number[] = [];
+    if (i === last) splits.push(total);
+    else for (let x = dots[i]; x <= dots[i + 1]; x++) splits.push(x);
+    paths = splits.map(split => {
+      let best: Path | null = null;
+      for (const p of paths) {
+        const f = fit(i, p.split, split);
+        if (!best || p.cost + f.cost < best.cost) best = { split, cost: p.cost + f.cost, spots: [...p.spots, { left: f.left, width: f.width }] };
+      }
+      return best!;
+    });
   }
-  return out;
+  return paths[0].spots;
 }
 
-function RouteLabels({ stops, minHeight, className, reached = () => true }: { stops: RouteStop[]; minHeight: number; className: string; reached?: (pct: number) => boolean }) {
+function RouteLabels({ stops, className, reached = () => true }: { stops: RouteStop[]; className: string; reached?: (pct: number) => boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const [spots, setSpots] = useState<{ left: number; row: number }[]>([]);
+  const [spots, setSpots] = useState<{ left: number; width: number; cut: boolean }[]>([]);
   const key = stops.map(st => `${st.name}:${st.pct}`).join("|");
 
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const labels = Array.from(el.children) as HTMLElement[];
+    const texts = Array.from(el.querySelectorAll<HTMLElement>("[data-name]"));
     const measure = () => {
       if (!el.clientWidth) return;
-      // +1 because offsetWidth rounds down fractions
-      setSpots(placeLabels(stops.map(st => st.pct), labels.map(l => Math.min(l.offsetWidth + 1, el.clientWidth)), el.clientWidth));
+      const widths = texts.map(t => Math.ceil(t.getBoundingClientRect().width) + 1);
+      setSpots(placeLabels(stops.map(st => st.pct), widths, el.clientWidth).map((s, i) => ({ ...s, cut: s.width < widths[i] })));
     };
     measure();
     // Watching the names too re-measures them when the web font loads.
     const ro = new ResizeObserver(measure);
-    [el, ...labels].forEach(n => ro.observe(n));
+    [el, ...texts].forEach(n => ro.observe(n));
     return () => ro.disconnect();
   }, [key]);
 
-  const rows = Math.max(1, ...spots.map(s => s.row + 1));
   return (
-    <div ref={box} className={`relative ${className}`} style={{ height: Math.max(rows * LABEL_ROW, minHeight) }}>
-      {stops.map((st, i) => (
-        <p
-          key={i}
-          className={`absolute max-w-full truncate text-[13px] font-semibold leading-[18px] text-foreground transition-[opacity,transform,translate] duration-500 ${reached(st.pct) ? "translate-y-0 opacity-100" : "translate-y-1 opacity-0"}`}
-          style={{ left: spots[i]?.left ?? 0, top: (spots[i]?.row ?? 0) * LABEL_ROW }}
-        >
-          {st.name}
-        </p>
-      ))}
+    <div ref={box} className={`relative ${className}`}>
+      {stops.map((st, i) => {
+        const spot = spots[i];
+        // Too narrow for even a letter or two: the dot shows without a name.
+        const hidden = !!spot?.cut && spot.width < LABEL_MIN;
+        return (
+          <p
+            key={i}
+            title={st.name}
+            className={`absolute top-0 truncate text-[13px] font-semibold leading-[18px] text-foreground transition-[opacity,transform,translate] duration-500 ${reached(st.pct) ? "translate-y-0" : "translate-y-1"} ${reached(st.pct) && !hidden ? "opacity-100" : "opacity-0"}`}
+            style={{ left: spot?.left ?? 0, width: spot?.width, textAlign: i > 0 && i === stops.length - 1 ? "right" : undefined }}
+          >
+            <span data-name>{st.name}</span>
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -566,7 +576,7 @@ function RecapCard({ start, end, totalDays, cities, place, first }: { start: Dat
           />
         </div>
 
-        <RouteLabels stops={stops} minHeight={36} className="mt-1" reached={reached} />
+        <RouteLabels stops={stops} className="mt-1 h-9" reached={reached} />
       </div>
     </div>
   );
