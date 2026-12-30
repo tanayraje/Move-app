@@ -1,7 +1,7 @@
 import { notify, confirmDialog } from "@/lib/dialogs";
 import React, { useState, useMemo, useEffect } from "react";
 import { Link, useLocation } from "wouter";
-import { format, differenceInDays, addDays } from "date-fns";
+import { format, differenceInDays, differenceInCalendarDays, addDays } from "date-fns";
 import {
   Plus, MapPin, Calendar, Plane, Trash2, Search, ChevronDown, X,
   Archive, Heart, User, Check, MoreVertical, Users, LogOut, Pencil, Download
@@ -80,8 +80,8 @@ useEffect(() => {
       const start = safeParseDate(t.startDate);
       const end = safeParseDate(t.endDate);
       if (!start || !end) continue;
-      if (differenceInDays(end, today) < 0) continue;
-      const toStart = differenceInDays(start, today);
+      if (isTripPast(t.endDate)) continue;
+      const toStart = differenceInCalendarDays(start, today);
       if (toStart <= 0) return `${t.name} is in progress`;
       if (!soonest || toStart < soonest.days) soonest = { name: t.name, days: toStart };
     }
@@ -214,22 +214,22 @@ const hasMembers = memberCount > 1;
     try { days = differenceInDays(endD, startD) + 1; } catch {}
   }
   if (startD) {
-    try { daysUntil = differenceInDays(startD, new Date()); } catch {}
+    try { daysUntil = differenceInCalendarDays(startD, new Date()); } catch {}
   }
   if (!isWishlist && endD) {
-    try { isPast = differenceInDays(endD, new Date()) < 0; } catch {}
+    isPast = isTripPast(trip.endDate);
   }
   if (!isWishlist && !isPast && startD) {
-    try { isActiveNow = differenceInDays(startD, new Date()) <= 0; } catch {}
+    try { isActiveNow = differenceInCalendarDays(startD, new Date()) <= 0; } catch {}
   }
 
-  // Status chip: glass tinted by state (green = ongoing, blue = upcoming, pink = wishlist, grey = archived / past)
+  // Status chip: glass tinted by state (green = ongoing, blue = upcoming, pink = wishlist, grey = archived / completed)
   const tone = isWishlist
     ? { label: "Wishlist", glass: "bg-pink-500/40", dot: "bg-pink-500" }
     : status === "archived"
     ? { label: "Archived", glass: "bg-slate-500/40", dot: "bg-slate-500" }
     : isPast
-    ? { label: "Past", glass: "bg-slate-500/40", dot: "bg-slate-500" }
+    ? { label: "Completed", glass: "bg-slate-500/40", dot: "bg-slate-500" }
     : isActiveNow
     ? { label: "In progress", glass: "bg-emerald-500/40", dot: "bg-emerald-500" }
     : { label: `In ${daysUntil}d`, glass: "bg-blue-500/40", dot: "bg-blue-500" };
