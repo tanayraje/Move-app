@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { differenceInCalendarDays, differenceInMinutes, format, addDays } from "date-fns";
@@ -236,7 +236,6 @@ function CountdownCard({ days, start, totalDays, cities, place, first }: { days:
   const end = addDays(start, totalDays - 1);
   const hasRoute = new Set(Object.values(cities ?? {}).filter(Boolean)).size >= 2;
   const { stops } = buildRoute(cities, start, end, place);
-  const last = stops.length - 1;
   const at = (pct: number) => `calc(${pct}% - ${(pct / 100) * 10}px)`;
 
   return (
@@ -273,19 +272,7 @@ function CountdownCard({ days, start, totalDays, cities, place, first }: { days:
               <span key={i} className="absolute top-0 h-2.5 w-2.5 rounded-full border-2 border-blue-500" style={{ left: at(st.pct) }} />
             ))}
           </div>
-          <div className="relative mt-2 h-5 text-xs text-muted-foreground">
-            {stops.map((st, i) =>
-              st.label ? (
-                <div
-                  key={i}
-                  className="absolute"
-                  style={i === 0 ? { left: 0 } : i === last ? { right: 0, textAlign: "right" } : { left: `${st.pct}%`, transform: "translateX(-50%)", textAlign: "center" }}
-                >
-                  <p className="text-[13px] font-semibold text-foreground">{st.name}</p>
-                </div>
-              ) : null
-            )}
-          </div>
+          <RouteLabels stops={stops} minHeight={20} className="mt-2" />
         </div>
       ) : (
         <div className="flex flex-col gap-2">
@@ -428,7 +415,7 @@ function OngoingCard({ dayNum, totalDays, nextItem, Icon }: { dayNum: number; to
   );
 }
 
-type RouteStop = { name: string; date: Date; pct: number; label: boolean };
+type RouteStop = { name: string; date: Date; pct: number };
 
 // Consecutive days in the same city collapse into one stop. Dots are spaced by date between the
 // first and last stop. legs[i] is the number of nights between stop i and stop i + 1.
@@ -451,14 +438,79 @@ function buildRoute(cities: Record<string, string> | undefined, start: Date, end
   const stops: RouteStop[] = picked.map((p, i) => ({
     ...p,
     pct: i === 0 ? 0 : i === picked.length - 1 ? 100 : Math.min((differenceInCalendarDays(p.date, origin) / span) * 100, 100),
-    label: true,
   }));
-  // A middle label that would sit on top of the next one is dropped. Its dot and leg still show.
-  stops.forEach((st, i) => {
-    if (i > 0 && i < stops.length - 1 && stops[i + 1].pct - st.pct < 16) st.label = false;
-  });
   const legs = stops.slice(1).map((st, i) => Math.max(differenceInCalendarDays(st.date, stops[i].date), 0));
   return { stops, legs };
+}
+
+const LABEL_GAP = 10;
+const LABEL_ROW = 18;
+
+// Places city names under their dots without overlap. The first and last names sit at the edges.
+// A name in between slides sideways while its dot is still above it, otherwise it drops a row.
+function placeLabels(pcts: number[], widths: number[], total: number): { left: number; row: number }[] {
+  const last = pcts.length - 1;
+  const out: { left: number; row: number }[] = [];
+  const rows: { from: number; to: number }[][] = [];
+  const order = [0, last, ...pcts.map((_, i) => i).slice(1, last)];
+  for (const i of order) {
+    const w = widths[i];
+    const max = Math.max(total - w, 0);
+    const clamp = (x: number) => Math.min(Math.max(x, 0), max);
+    const dot = 5 + (pcts[i] / 100) * (total - 10);
+    const ideal = i === 0 ? 0 : i === last ? max : clamp(dot - w / 2);
+    for (let row = 0; ; row++) {
+      const taken = (rows[row] ??= []);
+      const edges = i === 0 || i === last ? [] : taken.flatMap(t => [t.to + LABEL_GAP, t.from - LABEL_GAP - w]);
+      const left = [ideal, ...edges]
+        .filter(x => x >= 0 && x <= max)
+        .filter(x => x === ideal || (dot - 5 >= x && dot + 5 <= x + w))
+        .filter(x => taken.every(t => x >= t.to + LABEL_GAP || x + w <= t.from - LABEL_GAP))
+        .sort((a, b) => Math.abs(a - ideal) - Math.abs(b - ideal))[0];
+      if (left === undefined) continue;
+      taken.push({ from: left, to: left + w });
+      out[i] = { left, row };
+      break;
+    }
+  }
+  return out;
+}
+
+function RouteLabels({ stops, minHeight, className, reached = () => true }: { stops: RouteStop[]; minHeight: number; className: string; reached?: (pct: number) => boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [spots, setSpots] = useState<{ left: number; row: number }[]>([]);
+  const key = stops.map(st => `${st.name}:${st.pct}`).join("|");
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const labels = Array.from(el.children) as HTMLElement[];
+    const measure = () => {
+      if (!el.clientWidth) return;
+      // +1 because offsetWidth rounds down fractions
+      setSpots(placeLabels(stops.map(st => st.pct), labels.map(l => Math.min(l.offsetWidth + 1, el.clientWidth)), el.clientWidth));
+    };
+    measure();
+    // Watching the names too re-measures them when the web font loads.
+    const ro = new ResizeObserver(measure);
+    [el, ...labels].forEach(n => ro.observe(n));
+    return () => ro.disconnect();
+  }, [key]);
+
+  const rows = Math.max(1, ...spots.map(s => s.row + 1));
+  return (
+    <div ref={box} className={`relative ${className}`} style={{ height: Math.max(rows * LABEL_ROW, minHeight) }}>
+      {stops.map((st, i) => (
+        <p
+          key={i}
+          className={`absolute max-w-full truncate text-[13px] font-semibold leading-[18px] text-foreground transition-[opacity,transform,translate] duration-500 ${reached(st.pct) ? "translate-y-0 opacity-100" : "translate-y-1 opacity-0"}`}
+          style={{ left: spots[i]?.left ?? 0, top: (spots[i]?.row ?? 0) * LABEL_ROW }}
+        >
+          {st.name}
+        </p>
+      ))}
+    </div>
+  );
 }
 
 function RecapCard({ start, end, totalDays, cities, place, first }: { start: Date; end: Date; totalDays: number; cities?: Record<string, string>; place: string; first: boolean }) {
@@ -466,7 +518,6 @@ function RecapCard({ start, end, totalDays, cities, place, first }: { start: Dat
   const p = useProgress(first);
   const reached = (pct: number) => p * 100 >= pct - 0.01;
   const done = p >= 1;
-  const last = stops.length - 1;
   const at = (pct: number) => `calc(${pct}% - ${(pct / 100) * 10}px)`;
 
   return (
@@ -515,19 +566,7 @@ function RecapCard({ start, end, totalDays, cities, place, first }: { start: Dat
           />
         </div>
 
-        <div className="relative mt-1 h-9 text-xs text-muted-foreground">
-          {stops.map((st, i) =>
-            st.label ? (
-              <div
-                key={i}
-                className={`absolute transition-all duration-500 ${reached(st.pct) ? "translate-y-0 opacity-100" : "translate-y-1 opacity-0"}`}
-                style={i === 0 ? { left: 0 } : i === last ? { right: 0, textAlign: "right" } : { left: `${st.pct}%`, transform: "translateX(-50%)", textAlign: "center" }}
-              >
-                <p className="text-[13px] font-semibold text-foreground">{st.name}</p>
-              </div>
-            ) : null
-          )}
-        </div>
+        <RouteLabels stops={stops} minHeight={36} className="mt-1" reached={reached} />
       </div>
     </div>
   );
