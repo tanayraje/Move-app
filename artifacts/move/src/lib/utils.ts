@@ -12,6 +12,32 @@ export function getTripStatus(trip: Trip): TripStatus {
   return trip.archived ? 'archived' : 'active';
 }
 
+/** True once the trip's end date is before today. */
+export function isTripPast(endDate: string | undefined | null): boolean {
+  const end = safeParseDate(endDate);
+  if (!end) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return end < today;
+}
+
+/**
+ * A finished trip that was unarchived by hand is saved as "active_kept" so it is
+ * not auto-archived again, for any member. The app only ever sees status "active"
+ * plus keepActive. Trips with upcoming dates are saved as plain "active".
+ */
+const KEPT_STATUS = "active_kept";
+
+export function readTripStatus(saved: string | null | undefined): Pick<Trip, "status" | "keepActive"> {
+  if (saved === KEPT_STATUS) return { status: "active", keepActive: true };
+  return { status: (saved || "active") as TripStatus, keepActive: false };
+}
+
+export function savedTripStatus(trip: Trip): string {
+  const status = trip.status || "active";
+  return status === "active" && trip.keepActive && isTripPast(trip.endDate) ? KEPT_STATUS : status;
+}
+
 export const generateId = () => crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 15);
 
 /**

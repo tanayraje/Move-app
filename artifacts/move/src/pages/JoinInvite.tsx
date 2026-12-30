@@ -2,6 +2,7 @@ import { notify } from "@/lib/dialogs";
 import { useRoute, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
+import { readTripStatus } from "@/lib/utils";
 import { format, differenceInDays } from "date-fns";
 import { safeParseDate } from "@/lib/utils";
 import { Button } from "@/components/ui";
@@ -119,7 +120,7 @@ const handleJoin = async () => {
             <div>
               <span className="text-muted-foreground">Status</span>
               <div className="font-medium capitalize">
-                {trip.status}
+                {readTripStatus(trip.status).status}
               </div>
             </div>
           </div>

@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useTrips, useCreateTrip, useDeleteTrip, useUpdateTrip } from "@/hooks/use-store";
 import { useItinerary, useSaveItineraryItem } from "@/hooks/use-store";
-import { cn, generateId, safeFormatDate, safeParseDate, getTripStatus } from "@/lib/utils";
+import { cn, generateId, safeFormatDate, safeParseDate, getTripStatus, isTripPast } from "@/lib/utils";
 import { Button, Input, Label, BottomSheet, FAB } from "@/components/ui";
 import { DockBar, DockItem } from "@/components/Dock";
 import { AddMenu } from "@/components/AddMenu";
@@ -45,27 +45,13 @@ const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
   
 
   
- // Automatically archive trips once their end date has passed
+ // Automatically archive trips once their end date has passed,
+ // unless the trip was unarchived by hand (keepActive)
 useEffect(() => {
-  const today = new Date();
-
   allTrips.forEach((trip) => {
-    const status = getTripStatus(trip);
+    if (getTripStatus(trip) !== "active" || trip.keepActive) return;
 
-    if (status !== "active" || !trip.endDate) return;
-
-    const endDate = safeParseDate(trip.endDate);
-    if (!endDate) return;
-
-    const isPast =
-      endDate.getFullYear() < today.getFullYear() ||
-      (endDate.getFullYear() === today.getFullYear() &&
-        endDate.getMonth() < today.getMonth()) ||
-      (endDate.getFullYear() === today.getFullYear() &&
-        endDate.getMonth() === today.getMonth() &&
-        endDate.getDate() < today.getDate());
-
-    if (isPast) {
+    if (isTripPast(trip.endDate)) {
       updateTrip({
         ...trip,
         status: "archived",
@@ -79,7 +65,10 @@ useEffect(() => {
   const wishlistTrips = allTrips.filter(t => getTripStatus(t) === 'wishlist');
 
   const tripsToShow = [...(tab === 'active' ? activeTrips : tab === 'archived' ? archivedTrips : wishlistTrips)].sort(
-    (a, b) => (a.startDate || "9999-12-31").localeCompare(b.startDate || "9999-12-31")
+    (a, b) =>
+      tab === 'archived'
+        ? (b.startDate || "").localeCompare(a.startDate || "") // latest trip first
+        : (a.startDate || "9999-12-31").localeCompare(b.startDate || "9999-12-31")
   );
   const hasMultiple = [activeTrips.length, archivedTrips.length, wishlistTrips.length].filter(n => n > 0).length > 1;
 
@@ -420,11 +409,13 @@ const [menuPosition, setMenuPosition] = useState({
     updateTrip({
       ...trip,
       status: 'active',
+      keepActive: true,
     });
   } else {
     updateTrip({
       ...trip,
       status: 'archived',
+      keepActive: false,
     });
   }
 
@@ -436,6 +427,7 @@ const handleWishlist = () => {
   updateTrip({
     ...trip,
     status: 'wishlist',
+    keepActive: false,
     startDate: '',
     endDate: '',
   });
@@ -1052,6 +1044,7 @@ if (days < plannedDays) {
     updateTrip({
   ...trip,
   status: "active",
+  keepActive: trip.status === "archived",
   startDate,
   endDate,
   wishlistDayCount: undefined,

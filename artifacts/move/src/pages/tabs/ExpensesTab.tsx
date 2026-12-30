@@ -10,7 +10,7 @@ import { useExpenses, useSaveExpense, useDeleteExpense, useUpdateTrip } from "@/
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { Trip, Expense, ExpenseCategory, TripBudget, TripMember, ExpenseSplit } from "@/lib/types";
-import { generateId, cn, safeFormatDate, getTripStatus } from "@/lib/utils";
+import { generateId, cn, safeFormatDate } from "@/lib/utils";
 import { Button, Input, Label, Select, BottomSheet, FAB } from "@/components/ui";
 import { formatCurrency, convertFromINR, RATES_PER_INR } from "@/lib/countries";
 import { useSupabaseAuth } from "@/contexts/AuthContext";
@@ -305,7 +305,6 @@ setShowSettlement(false);
   const myNet = user ? ledger?.net?.[user.id] ?? 0 : 0;
   const over = budgetTotal > 0 && total > budgetTotal;
   const pct = budgetTotal > 0 ? Math.min((total / budgetTotal) * 100, 100) : 0;
-  const readOnly = getTripStatus(trip) === 'archived';
   const tabs: { id: ExpTab; label: string }[] = [
     { id: "expenses", label: "Expenses" },
     ...(multi ? [{ id: "balances" as ExpTab, label: "Balances" }] : []),
@@ -556,11 +555,9 @@ setShowSettlement(false);
                       </p>
                       <div className="mt-2 flex items-center justify-between">
                         <span className="font-display text-[24px] font-bold">{money(sItem.amount)}</span>
-                        {!readOnly && (
-                          <button onClick={() => openSettle(i)} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">
-                            Settle
-                          </button>
-                        )}
+                        <button onClick={() => openSettle(i)} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">
+                          Settle
+                        </button>
                       </div>
                     </div>
                   );
@@ -716,7 +713,7 @@ setShowSettlement(false);
         </div>
       )}
 
-      {!readOnly && <FAB icon={Plus} label="Add expense" onClick={() => setIsAddOpen(true)} />}
+      <FAB icon={Plus} label="Add expense" onClick={() => setIsAddOpen(true)} />
       <AddExpenseSheet
         isOpen={isAddOpen}
         onClose={() => setIsAddOpen(false)}

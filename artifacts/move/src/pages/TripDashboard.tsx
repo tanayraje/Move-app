@@ -92,7 +92,7 @@ export default function TripDashboard({ params }: { params: { id: string, tab?: 
             )}
           >
             <Archive className="h-3.5 w-3.5" />
-            This trip is archived. View-only mode.
+            {activeTab === 'expenses' ? 'Trip archived. You can still update expenses.' : 'This trip is archived. View-only mode.'}
           </p>
         )}
       </header>

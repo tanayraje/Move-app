@@ -19,6 +19,7 @@ export interface Trip {
   inviteCode?: string;
   status?: TripStatus; // replaces `archived` boolean
   archived?: boolean; // legacy — kept for backward compat
+  keepActive?: boolean; // finished trip unarchived by hand: stays active until archived again
   createdAt: number;
   heroImage?: string;
   heroLocation?: string;

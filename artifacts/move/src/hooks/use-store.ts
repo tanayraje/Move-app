@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Trip, ItineraryItem, TripDocument, Expense, Place, TripBudget } from '@/lib/types';
 import { supabase } from '@/lib/supabase';
+import { readTripStatus, savedTripStatus } from '@/lib/utils';
 
 const getLS = <T>(key: string, fallback: T): T => {
   try {
@@ -75,7 +76,7 @@ const { data, error } = await supabase
   endDate: trip.end_date || '',
   inviteCode: trip.invite_code,
   guests: trip.trip_members || [],
-  status: trip.status || 'active',
+  ...readTripStatus(trip.status),
   dayCities: trip.day_cities || {},
   wishlistDayCount: trip.wishlist_day_count ?? 1,
   budget: trip.budget || undefined,
@@ -112,7 +113,7 @@ export function useTrip(id: string) {
   endDate: data.end_date || '',
   inviteCode: data.invite_code,
   guests: data.members || [],
-  status: data.status || 'active',
+  ...readTripStatus(data.status),
   dayCities: data.day_cities || {},
   wishlistDayCount: data.wishlist_day_count ?? 1,
   budget: data.budget || undefined,
@@ -214,7 +215,7 @@ export function useUpdateTrip() {
     end_date: trip.endDate,
     invite_code: trip.inviteCode,
     members: trip.guests || [],
-    status: trip.status || "active",
+    status: savedTripStatus(trip),
     day_cities: trip.dayCities || {},
     budget: trip.budget ?? null,
     state: trip.state ?? null,
